@@ -1,6 +1,6 @@
 // Chat.jsx
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Chatbot from 'react-chatbot-kit';
 import 'react-chatbot-kit/build/main.css';
 import './mbbot.css';
@@ -227,7 +227,6 @@ const MessageParser = ({
 // Referência runtime para o ActionProvider acessar estado atual sem recriar o componente
 let currentRuntime = {
   setLoading: () => {},
-  setHealthStatus: () => {},
   sessionId: '',
 };
 
@@ -244,7 +243,7 @@ const ActionProvider = ({
 
   const handleUserMessage = async (message) => {
 
-    const { setLoading, setHealthStatus, sessionId } = currentRuntime;
+    const { setLoading, sessionId } = currentRuntime;
     setLoading(true);
 
     try {
@@ -310,8 +309,6 @@ const ActionProvider = ({
         'Erro ao conectar com o Webhook:',
         error
       );
-
-      setHealthStatus('offline');
 
 
       const botMessage = createChatBotMessage(
@@ -388,60 +385,38 @@ export default function Chat() {
 
 
   // Garante execução única na abertura (mesmo em StrictMode)
-  const didInitialCheckRef = useRef(false);
+  const didCheckRef = useRef(false);
 
 
   currentRuntime = {
     setLoading: setIsLoading,
-    setHealthStatus,
     sessionId,
   };
 
 
-  // Executa a checagem de saúde sob demanda (abertura ou clique em "Rechecar")
-  const runHealthCheck = useCallback(async () => {
+  useEffect(() => {
+    if (didCheckRef.current) return;
+    didCheckRef.current = true;
+
     if (!chatConfig.backend?.healthUrl) {
       setHealthStatus('offline');
       return;
     }
 
-    setHealthStatus('checking');
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
-
-    try {
-      const res = await fetch(chatConfig.backend.healthUrl, {
-        method: 'GET',
-        signal: controller.signal,
-        headers: {
-          'x-requested-with': 'XMLHttpRequest',
-        },
-      });
-
-      if (!res.ok) {
+    fetch(chatConfig.backend.healthUrl, {
+      method: 'GET',
+      headers: {
+        'x-requested-with': 'XMLHttpRequest',
+      },
+    })
+      .then((res) => {
+        setHealthStatus(res.ok ? 'online' : 'offline');
+      })
+      .catch((err) => {
+        console.error('Falha no healthcheck:', err);
         setHealthStatus('offline');
-        return;
-      }
-
-      await res.json().catch(() => null);
-      setHealthStatus('online');
-    } catch (error) {
-      if (error.name !== 'AbortError') {
-        console.error('Falha no healthcheck:', error);
-      }
-      setHealthStatus('offline');
-    } finally {
-      clearTimeout(timeoutId);
-    }
+      });
   }, []);
-
-
-  useEffect(() => {
-    if (didInitialCheckRef.current) return;
-    didInitialCheckRef.current = true;
-    runHealthCheck();
-  }, [runHealthCheck]);
 
 
   return (
@@ -488,7 +463,7 @@ export default function Chat() {
           fontSize: '0.85rem',
           display: 'flex',
           alignItems: 'center',
-          gap: '8px',
+          gap: '6px',
         }}
       >
 
@@ -518,23 +493,6 @@ export default function Chat() {
             (chatConfig.interface.healthCheckingText ||
               'Verificando agente...')}
         </span>
-
-        {healthStatus === 'offline' && (
-          <button
-            type="button"
-            onClick={runHealthCheck}
-            style={{
-              padding: '2px 8px',
-              fontSize: '0.78rem',
-              borderRadius: '6px',
-              border: '1px solid #ccc',
-              backgroundColor: '#fff',
-              cursor: 'pointer',
-            }}
-          >
-            {chatConfig.interface.healthRetryText || 'Rechecar'}
-          </button>
-        )}
 
       </div>
 
