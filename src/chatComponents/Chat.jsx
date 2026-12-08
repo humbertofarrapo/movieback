@@ -1,6 +1,6 @@
 // Chat.jsx
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Chatbot from 'react-chatbot-kit';
 import 'react-chatbot-kit/build/main.css';
 import './mbbot.css';
@@ -232,28 +232,6 @@ let currentRuntime = {
 };
 
 
-// Checa se o endpoint /health responde antes de enviar a mensagem
-async function checkHealthBeforeSend() {
-  if (!chatConfig.backend?.healthUrl) {
-    return false;
-  }
-
-  const res = await fetch(chatConfig.backend.healthUrl, {
-    method: 'GET',
-    headers: {
-      'x-requested-with': 'XMLHttpRequest',
-    },
-  });
-
-  if (!res.ok) {
-    throw new Error(`Healthcheck falhou: HTTP ${res.status}`);
-  }
-
-  await res.json().catch(() => null);
-  return true;
-}
-
-
 // =====================================================
 // ActionProvider
 // =====================================================
@@ -268,15 +246,9 @@ const ActionProvider = ({
 
     const { setLoading, setHealthStatus, sessionId } = currentRuntime;
     setLoading(true);
-    setHealthStatus('checking');
 
     try {
 
-      // 1. Checa o health no momento do envio
-      await checkHealthBeforeSend();
-      setHealthStatus('online');
-
-      // 2. Envia a mensagem para o webhook principal do chat
       const response = await fetch(
         chatConfig.backend.webhookUrl,
         {
@@ -335,7 +307,7 @@ const ActionProvider = ({
     } catch (error) {
 
       console.error(
-        'Erro ao conectar com o Webhook ou Health:',
+        'Erro ao conectar com o Webhook:',
         error
       );
 
@@ -408,11 +380,15 @@ export default function Chat() {
   ] = useState(false);
 
 
-  // 'idle' | 'checking' | 'online' | 'offline'
+  // 'checking' | 'online' | 'offline'
   const [
     healthStatus,
     setHealthStatus,
-  ] = useState('idle');
+  ] = useState('checking');
+
+
+  // Garante execução única na abertura (mesmo em StrictMode)
+  const didInitialCheckRef = useRef(false);
 
 
   currentRuntime = {
@@ -420,6 +396,52 @@ export default function Chat() {
     setHealthStatus,
     sessionId,
   };
+
+
+  // Executa a checagem de saúde sob demanda (abertura ou clique em "Rechecar")
+  const runHealthCheck = useCallback(async () => {
+    if (!chatConfig.backend?.healthUrl) {
+      setHealthStatus('offline');
+      return;
+    }
+
+    setHealthStatus('checking');
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 5000);
+
+    try {
+      const res = await fetch(chatConfig.backend.healthUrl, {
+        method: 'GET',
+        signal: controller.signal,
+        headers: {
+          'x-requested-with': 'XMLHttpRequest',
+        },
+      });
+
+      if (!res.ok) {
+        setHealthStatus('offline');
+        return;
+      }
+
+      await res.json().catch(() => null);
+      setHealthStatus('online');
+    } catch (error) {
+      if (error.name !== 'AbortError') {
+        console.error('Falha no healthcheck:', error);
+      }
+      setHealthStatus('offline');
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }, []);
+
+
+  useEffect(() => {
+    if (didInitialCheckRef.current) return;
+    didInitialCheckRef.current = true;
+    runHealthCheck();
+  }, [runHealthCheck]);
 
 
   return (
@@ -458,50 +480,63 @@ export default function Chat() {
       />
 
 
-      {/* Status do agente (atualizado ao enviar mensagem) */}
+      {/* Status do agente */}
 
-      {healthStatus !== 'idle' && (
+      <div
+        style={{
+          marginBottom: '8px',
+          fontSize: '0.85rem',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '8px',
+        }}
+      >
 
-        <div
+        <span
           style={{
-            marginBottom: '8px',
-            fontSize: '0.85rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
+            width: 8,
+            height: 8,
+            borderRadius: '50%',
+            backgroundColor:
+              healthStatus === 'online'
+                ? '#22c55e'
+                : healthStatus === 'offline'
+                ? '#ef4444'
+                : '#eab308',
+            display: 'inline-block',
           }}
-        >
+        />
 
-          <span
+        <span>
+          {healthStatus === 'online' &&
+            (chatConfig.interface.healthOnlineText ||
+              'Agente online')}
+          {healthStatus === 'offline' &&
+            (chatConfig.interface.healthOfflineText ||
+              'Agente indisponível no momento')}
+          {healthStatus === 'checking' &&
+            (chatConfig.interface.healthCheckingText ||
+              'Verificando agente...')}
+        </span>
+
+        {healthStatus === 'offline' && (
+          <button
+            type="button"
+            onClick={runHealthCheck}
             style={{
-              width: 8,
-              height: 8,
-              borderRadius: '50%',
-              backgroundColor:
-                healthStatus === 'online'
-                  ? '#22c55e'
-                  : healthStatus === 'offline'
-                  ? '#ef4444'
-                  : '#eab308',
-              display: 'inline-block',
+              padding: '2px 8px',
+              fontSize: '0.78rem',
+              borderRadius: '6px',
+              border: '1px solid #ccc',
+              backgroundColor: '#fff',
+              cursor: 'pointer',
             }}
-          />
+          >
+            {chatConfig.interface.healthRetryText || 'Rechecar'}
+          </button>
+        )}
 
-          <span>
-            {healthStatus === 'online' &&
-              (chatConfig.interface.healthOnlineText ||
-                'Agente online')}
-            {healthStatus === 'offline' &&
-              (chatConfig.interface.healthOfflineText ||
-                'Agente indisponível no momento')}
-            {healthStatus === 'checking' &&
-              (chatConfig.interface.healthCheckingText ||
-                'Verificando agente...')}
-          </span>
-
-        </div>
-
-      )}
+      </div>
 
 
       {/* Chat */}
