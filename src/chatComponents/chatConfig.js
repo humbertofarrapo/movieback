@@ -15,7 +15,6 @@ const chatConfig = {
     healthOnlineText: 'Agente online',
     healthOfflineText: 'Agente indisponível no momento',
     healthCheckingText: 'Verificando agente...',
-    healthRetryText: 'Rechecar',
   },
 
   images: {
