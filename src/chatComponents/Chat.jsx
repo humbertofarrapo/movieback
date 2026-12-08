@@ -1,5 +1,3 @@
-// Chat.jsx
-
 import React, { useState, useEffect, useRef } from 'react';
 import Chatbot from 'react-chatbot-kit';
 import 'react-chatbot-kit/build/main.css';
@@ -8,22 +6,15 @@ import './mbbot.css';
 import MarkdownMessage from './MarkdownMessage';
 import chatConfig from './chatConfig';
 
-// =====================================================
-// SessionId
-// =====================================================
-
 function getTurno() {
   const hora = new Date().getHours();
-
   if (hora >= 5 && hora < 12) return 'manha';
   if (hora >= 12 && hora < 18) return 'tarde';
-
   return 'noite';
 }
 
 function generateSessionId() {
   const agora = new Date();
-
   const ano = agora.getFullYear();
   const mes = String(agora.getMonth() + 1).padStart(2, '0');
   const dia = String(agora.getDate()).padStart(2, '0');
@@ -35,30 +26,22 @@ function generateSessionId() {
   const horario = `${hora}${minuto}${segundo}`;
   const turno = getTurno();
 
-  const browser = (() => {
-    const ua = navigator.userAgent.toLowerCase();
-
-    if (ua.includes('chrome') && !ua.includes('edge')) return 'chrome';
-    if (ua.includes('firefox')) return 'firefox';
-    if (ua.includes('safari') && !ua.includes('chrome')) return 'safari';
-    if (ua.includes('edge')) return 'edge';
-    if (ua.includes('opera') || ua.includes('opr')) return 'opera';
-
-    return 'outro';
-  })();
+  const ua = navigator.userAgent.toLowerCase();
+  let browser = 'outro';
+  if (ua.includes('chrome') && !ua.includes('edge')) browser = 'chrome';
+  else if (ua.includes('firefox')) browser = 'firefox';
+  else if (ua.includes('safari') && !ua.includes('chrome')) browser = 'safari';
+  else if (ua.includes('edge')) browser = 'edge';
+  else if (ua.includes('opera') || ua.includes('opr')) browser = 'opera';
 
   const randomId = Math.random().toString(36).substring(2, 8);
-
   return `${data}_${horario}_${turno}_${browser}_${randomId}`;
 }
 
-// =====================================================
-// Configuração do react-chatbot-kit
-// =====================================================
+const baseUrl = import.meta.env.BASE_URL || '/';
 
 const config = {
   botName: chatConfig.bot.name,
-
   initialMessages: [
     {
       type: 'bot',
@@ -66,7 +49,6 @@ const config = {
       message: chatConfig.bot.initialMessage,
     },
   ],
-
   customStyles: {
     botMessageBox: {
       backgroundColor: chatConfig.colors.botMessageBox,
@@ -75,11 +57,10 @@ const config = {
       backgroundColor: chatConfig.colors.chatButton,
     },
   },
-
   customComponents: {
     botAvatar: () => (
       <img
-        src={`${import.meta.env.BASE_URL}${chatConfig.images.botAvatar}`}
+        src={`${baseUrl}${chatConfig.images.botAvatar}`}
         alt={chatConfig.bot.name}
         style={{
           width: 50,
@@ -91,10 +72,9 @@ const config = {
         }}
       />
     ),
-
     userAvatar: () => (
       <img
-        src={`${import.meta.env.BASE_URL}${chatConfig.images.userAvatar}`}
+        src={`${baseUrl}${chatConfig.images.userAvatar}`}
         alt="Usuário"
         style={{
           width: 40,
@@ -106,37 +86,30 @@ const config = {
         }}
       />
     ),
-
     botChatMessage: (props) => <MarkdownMessage {...props} />,
   },
 };
 
-// =====================================================
-// MessageParser
-// =====================================================
-
 const MessageParser = ({ children, actions }) => {
   const parse = (message) => {
-    actions.handleUserMessage(message);
+    if (actions?.handleUserMessage) {
+      actions.handleUserMessage(message);
+    }
   };
 
   return React.Children.map(children, (child) =>
-    React.cloneElement(child, { parse })
+    React.isValidElement(child) ? React.cloneElement(child, { parse }) : child
   );
 };
 
-// =====================================================
-// ActionProvider
-// =====================================================
+let currentRuntime = {
+  setLoading: () => {},
+  sessionId: '',
+};
 
-const ActionProvider = ({
-  createChatBotMessage,
-  setState,
-  children,
-  runtimeRef,
-}) => {
+const ActionProvider = ({ createChatBotMessage, setState, children }) => {
   const handleUserMessage = async (message) => {
-    const { setLoading, sessionId } = runtimeRef.current;
+    const { setLoading, sessionId } = currentRuntime;
     setLoading(true);
 
     try {
@@ -157,26 +130,21 @@ const ActionProvider = ({
       }
 
       const data = await response.json();
-      console.log('Resposta do Webhook:', data);
-
       const botReply =
         data?.[0]?.output ||
         data?.output ||
         'Não consegui entender sua solicitação.';
 
       const botMessage = createChatBotMessage(botReply);
-
       setState((prev) => ({
         ...prev,
         messages: [...prev.messages, botMessage],
       }));
     } catch (error) {
       console.error('Erro ao conectar com o Webhook:', error);
-
       const botMessage = createChatBotMessage(
         'Erro ao conectar com o agente de IA 😢'
       );
-
       setState((prev) => ({
         ...prev,
         messages: [...prev.messages, botMessage],
@@ -187,73 +155,43 @@ const ActionProvider = ({
   };
 
   return React.Children.map(children, (child) =>
-    React.Children.isValidElement(child)
-      ? React.cloneElement(child, {
-          actions: {
-            handleUserMessage,
-          },
-        })
+    React.isValidElement(child)
+      ? React.cloneElement(child, { actions: { handleUserMessage } })
       : child
   );
 };
 
-// =====================================================
-// Componente principal
-// =====================================================
-
 export default function Chat() {
   const [sessionId] = useState(() => generateSessionId());
   const [isLoading, setIsLoading] = useState(false);
-  // 'checking' | 'online' | 'offline'
   const [healthStatus, setHealthStatus] = useState('checking');
+  const didCheckRef = useRef(false);
 
-  const runtimeRef = useRef({ setLoading: setIsLoading, sessionId });
-  runtimeRef.current = { setLoading: setIsLoading, sessionId };
-
-  console.log('Session ID da conversa:', sessionId);
+  currentRuntime = { setLoading: setIsLoading, sessionId };
 
   useEffect(() => {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
+    if (didCheckRef.current) return;
+    didCheckRef.current = true;
 
-    async function checkHealth() {
-      try {
-        const res = await fetch(chatConfig.backend.healthUrl, {
-          method: 'GET',
-          signal: controller.signal,
-          headers: {
-            'x-requested-with': 'XMLHttpRequest',
-          },
-        });
-
-        if (!res.ok) {
-          setHealthStatus('offline');
-          return;
-        }
-
-        await res.json().catch(() => null);
-        setHealthStatus('online');
-      } catch (error) {
-        if (error.name !== 'AbortError') {
-          console.error('Falha no healthcheck:', error);
-        }
-        setHealthStatus('offline');
-      } finally {
-        clearTimeout(timeoutId);
-      }
+    if (!chatConfig.backend?.healthUrl) {
+      setHealthStatus('offline');
+      return;
     }
 
-    checkHealth();
-
-    return () => {
-      clearTimeout(timeoutId);
-      controller.abort();
-    };
+    fetch(chatConfig.backend.healthUrl, {
+      method: 'GET',
+      headers: {
+        'x-requested-with': 'XMLHttpRequest',
+      },
+    })
+      .then((res) => {
+        setHealthStatus(res.ok ? 'online' : 'offline');
+      })
+      .catch((err) => {
+        console.error('Falha no healthcheck:', err);
+        setHealthStatus('offline');
+      });
   }, []);
-
-  const renderActionProvider = (props) => (
-    <ActionProvider {...props} runtimeRef={runtimeRef} />
-  );
 
   return (
     <div
@@ -269,14 +207,12 @@ export default function Chat() {
         boxSizing: 'border-box',
       }}
     >
-      {/* Banner */}
       <img
-        src={`${import.meta.env.BASE_URL}${chatConfig.images.banner}`}
+        src={`${baseUrl}${chatConfig.images.banner}`}
         alt={chatConfig.bot.name}
         className="movieback-banner"
       />
 
-      {/* Status do agente */}
       <div
         style={{
           marginBottom: '8px',
@@ -301,29 +237,29 @@ export default function Chat() {
           }}
         />
         <span>
-          {healthStatus === 'online' && chatConfig.interface.healthOnlineText}
-          {healthStatus === 'offline' && chatConfig.interface.healthOfflineText}
-          {healthStatus === 'checking' && chatConfig.interface.healthCheckingText}
+          {healthStatus === 'online' &&
+            (chatConfig.interface.healthOnlineText || 'Agente online')}
+          {healthStatus === 'offline' &&
+            (chatConfig.interface.healthOfflineText || 'Agente offline')}
+          {healthStatus === 'checking' &&
+            (chatConfig.interface.healthCheckingText || 'Verificando...')}
         </span>
       </div>
 
-      {/* Chat */}
       <div className="chat-wrapper">
         <Chatbot
           config={config}
           messageParser={MessageParser}
-          actionProvider={renderActionProvider}
+          actionProvider={ActionProvider}
           headerText={chatConfig.interface.headerText}
           placeholderText={chatConfig.interface.placeholderText}
         />
 
-        {/* Loading */}
         {isLoading && (
           <div className="movieback-loading">
             <span className="movieback-loading-text">
-              {chatConfig.interface.loadingText}
+              {chatConfig.interface.loadingText || 'Carregando...'}
             </span>
-
             <span className="loading-dots">
               <span></span>
               <span></span>
