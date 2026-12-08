@@ -1,6 +1,6 @@
 // Chat.jsx
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useRef } from 'react';
 import Chatbot from 'react-chatbot-kit';
 import 'react-chatbot-kit/build/main.css';
 import './mbbot.css';
@@ -227,8 +227,31 @@ const MessageParser = ({
 // Referência runtime para o ActionProvider acessar estado atual sem recriar o componente
 let currentRuntime = {
   setLoading: () => {},
+  setHealthStatus: () => {},
   sessionId: '',
 };
+
+
+// Checa se o endpoint /health responde antes de enviar a mensagem
+async function checkHealthBeforeSend() {
+  if (!chatConfig.backend?.healthUrl) {
+    return false;
+  }
+
+  const res = await fetch(chatConfig.backend.healthUrl, {
+    method: 'GET',
+    headers: {
+      'x-requested-with': 'XMLHttpRequest',
+    },
+  });
+
+  if (!res.ok) {
+    throw new Error(`Healthcheck falhou: HTTP ${res.status}`);
+  }
+
+  await res.json().catch(() => null);
+  return true;
+}
 
 
 // =====================================================
@@ -243,11 +266,17 @@ const ActionProvider = ({
 
   const handleUserMessage = async (message) => {
 
-    const { setLoading, sessionId } = currentRuntime;
+    const { setLoading, setHealthStatus, sessionId } = currentRuntime;
     setLoading(true);
+    setHealthStatus('checking');
 
     try {
 
+      // 1. Checa o health no momento do envio
+      await checkHealthBeforeSend();
+      setHealthStatus('online');
+
+      // 2. Envia a mensagem para o webhook principal do chat
       const response = await fetch(
         chatConfig.backend.webhookUrl,
         {
@@ -306,9 +335,11 @@ const ActionProvider = ({
     } catch (error) {
 
       console.error(
-        'Erro ao conectar com o Webhook:',
+        'Erro ao conectar com o Webhook ou Health:',
         error
       );
+
+      setHealthStatus('offline');
 
 
       const botMessage = createChatBotMessage(
@@ -377,46 +408,18 @@ export default function Chat() {
   ] = useState(false);
 
 
-  // 'checking' | 'online' | 'offline'
+  // 'idle' | 'checking' | 'online' | 'offline'
   const [
     healthStatus,
     setHealthStatus,
-  ] = useState('checking');
-
-
-  // Garante execução única na abertura (mesmo em StrictMode)
-  const didCheckRef = useRef(false);
+  ] = useState('idle');
 
 
   currentRuntime = {
     setLoading: setIsLoading,
+    setHealthStatus,
     sessionId,
   };
-
-
-  useEffect(() => {
-    if (didCheckRef.current) return;
-    didCheckRef.current = true;
-
-    if (!chatConfig.backend?.healthUrl) {
-      setHealthStatus('offline');
-      return;
-    }
-
-    fetch(chatConfig.backend.healthUrl, {
-      method: 'GET',
-      headers: {
-        'x-requested-with': 'XMLHttpRequest',
-      },
-    })
-      .then((res) => {
-        setHealthStatus(res.ok ? 'online' : 'offline');
-      })
-      .catch((err) => {
-        console.error('Falha no healthcheck:', err);
-        setHealthStatus('offline');
-      });
-  }, []);
 
 
   return (
@@ -455,46 +458,50 @@ export default function Chat() {
       />
 
 
-      {/* Status do agente */}
+      {/* Status do agente (atualizado ao enviar mensagem) */}
 
-      <div
-        style={{
-          marginBottom: '8px',
-          fontSize: '0.85rem',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '6px',
-        }}
-      >
+      {healthStatus !== 'idle' && (
 
-        <span
+        <div
           style={{
-            width: 8,
-            height: 8,
-            borderRadius: '50%',
-            backgroundColor:
-              healthStatus === 'online'
-                ? '#22c55e'
-                : healthStatus === 'offline'
-                ? '#ef4444'
-                : '#eab308',
-            display: 'inline-block',
+            marginBottom: '8px',
+            fontSize: '0.85rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px',
           }}
-        />
+        >
 
-        <span>
-          {healthStatus === 'online' &&
-            (chatConfig.interface.healthOnlineText ||
-              'Agente online')}
-          {healthStatus === 'offline' &&
-            (chatConfig.interface.healthOfflineText ||
-              'Agente indisponível no momento')}
-          {healthStatus === 'checking' &&
-            (chatConfig.interface.healthCheckingText ||
-              'Verificando agente...')}
-        </span>
+          <span
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: '50%',
+              backgroundColor:
+                healthStatus === 'online'
+                  ? '#22c55e'
+                  : healthStatus === 'offline'
+                  ? '#ef4444'
+                  : '#eab308',
+              display: 'inline-block',
+            }}
+          />
 
-      </div>
+          <span>
+            {healthStatus === 'online' &&
+              (chatConfig.interface.healthOnlineText ||
+                'Agente online')}
+            {healthStatus === 'offline' &&
+              (chatConfig.interface.healthOfflineText ||
+                'Agente indisponível no momento')}
+            {healthStatus === 'checking' &&
+              (chatConfig.interface.healthCheckingText ||
+                'Verificando agente...')}
+          </span>
+
+        </div>
+
+      )}
 
 
       {/* Chat */}
