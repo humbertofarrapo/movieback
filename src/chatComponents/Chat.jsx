@@ -1,3 +1,5 @@
+//Chat.jsx
+
 import React, { useState, useEffect, useRef } from 'react';
 import Chatbot from 'react-chatbot-kit';
 import 'react-chatbot-kit/build/main.css';
